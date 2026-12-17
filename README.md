@@ -68,11 +68,11 @@ Brainova is split across four repositories, each owning one piece of the system:
 | Repository | Role | Stack |
 |---|---|---|
 | **[Brainova (this repo)](https://github.com/AbdalruhmanIssa/Brainova)** | 🧩 Core backend API — auth, cases, reports, feedback, notifications, PDF | ASP.NET Core Web API (.NET 10), EF Core, SQL Server |
-| **[Brainova_AI](https://github.com/AbdalruhmanIssa/Brainova_AI)** | 🤖 AI inference microservice — classification + Grad-CAM explainability | FastAPI, TensorFlow/EfficientNet, Azure Container Apps |
+| **[Brainova_AI](https://github.com/AbdalruhmanIssa/Brainova_AI)** | 🤖 AI inference microservice — classification + Grad-CAM explainability | FastAPI, TensorFlow/EfficientNet, Google Cloud Run |
 | **[rahafashqar/Brainova](https://github.com/rahafashqar/Brainova)** · **[shathazyadeh/BrainovaProject](https://github.com/shathazyadeh/BrainovaProject)** | 🎨 Frontend — student, supervisor & admin experience | React 19, Vite, MUI, SignalR client |
 
 ```
-React Frontend  ⇄  ASP.NET Core Backend (this repo)  ⇄  FastAPI AI Service (Azure Container Apps)
+React Frontend  ⇄  ASP.NET Core Backend (this repo)  ⇄  FastAPI AI Service (Google Cloud Run)
                         │
                         ├── SQL Server (EF Core)
                         ├── SignalR hub (/hubs/notifications)
@@ -103,7 +103,7 @@ sequenceDiagram
     autonumber
     actor S as 🧑‍🎓 Student
     participant API as ASP.NET Backend
-    participant AI as 🤖 AI Service (Azure)
+    participant AI as 🤖 AI Service (Cloud Run)
     actor SV as 🧑‍⚕️ Supervisor
 
     S->>API: Upload brain MRI (JPG/PNG)
@@ -189,7 +189,7 @@ Every service is interface-driven (`IXxxService` → `XxxService`) and registere
 | API docs | **OpenAPI + Scalar** (dev) |
 | Logging | **Serilog** — structured logs, one line per request, console everywhere + rolling file in dev |
 | Email | SMTP via `IEmailSender` |
-| AI microservice | FastAPI + TensorFlow on **Azure Container Apps** (see [Brainova_AI](https://github.com/AbdalruhmanIssa/Brainova_AI)) |
+| AI microservice | FastAPI + TensorFlow on **Google Cloud Run** (see [Brainova_AI](https://github.com/AbdalruhmanIssa/Brainova_AI)) |
 | Hosting | **Azure App Service** + MonsterASP mirror |
 
 ---
@@ -401,7 +401,7 @@ A single SignalR hub at **`/hubs/notifications`** powers instant updates:
 
 ## 🤖 AI Integration
 
-The backend talks to the [Brainova_AI](https://github.com/AbdalruhmanIssa/Brainova_AI) microservice (FastAPI + TensorFlow EfficientNet on Azure Container Apps) through a named `HttpClient` with a 5-minute timeout (cold starts + heavy inference):
+The backend talks to the [Brainova_AI](https://github.com/AbdalruhmanIssa/Brainova_AI) microservice (FastAPI + TensorFlow EfficientNet on Google Cloud Run) through a named `HttpClient` with a 5-minute timeout (cold starts + heavy inference):
 
 1. Student triggers a prediction on an uploaded case.
 2. Backend forwards the MRI to the AI service's `/predict` endpoint.
@@ -450,7 +450,7 @@ ApplicationUser (Identity) ──< MriCase ──1 AiResult
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - SQL Server (LocalDB, Express, or full instance)
-- *(Optional)* Access to the AI service — the public Azure instance is preconfigured
+- *(Optional)* Access to the AI service — the public Cloud Run instance is preconfigured
 
 ### Run locally
 

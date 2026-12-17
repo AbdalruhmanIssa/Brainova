@@ -21,17 +21,17 @@ namespace Brainova.BLL.Explanation
             {
                 sentences.Add($"The model predicted {facts.DisplayName} with {ExplanationFacts.FormatPercent(facts.TopProbability)} confidence.");
                 sentences.Add($"The next most likely class was {facts.RunnerUpDisplayName} at {ExplanationFacts.FormatPercent(facts.RunnerUpProbability)}.");
-                sentences.Add(ConfidenceNote(facts.TopProbability));
+                sentences.Add(ConfidenceNote(facts.ConfidenceLevel));
             }
 
             sentences.Add(Disclaimer);
             return string.Join(" ", sentences);
         }
 
-        private static string ConfidenceNote(float top) => top switch
+        private static string ConfidenceNote(string level) => level switch
         {
-            >= 0.90f => "This is a high-confidence result.",
-            >= 0.60f => "This is a moderate-confidence result.",
+            "high" => "This is a high-confidence result.",
+            "moderate" => "This is a moderate-confidence result.",
             _ => "This is a low-confidence result: the scores are close, so compare the image carefully against each class."
         };
     }

@@ -23,6 +23,15 @@ namespace Brainova.BLL.Explanation
         public string RunnerUpDisplayName { get; private init; } = "";
         public float RunnerUpProbability { get; private init; }
 
+        // "high" (>= 90%), "moderate" (>= 60%) or "low". The template and the
+        // LLM both use this, so the LLM never judges the score on its own.
+        public string ConfidenceLevel => TopProbability switch
+        {
+            >= 0.90f => "high",
+            >= 0.60f => "moderate",
+            _ => "low"
+        };
+
         public int TopPercent => RoundPercent(TopProbability);
         public int RunnerUpPercent => RoundPercent(RunnerUpProbability);
 

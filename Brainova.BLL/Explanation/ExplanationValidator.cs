@@ -18,9 +18,16 @@ namespace Brainova.BLL.Explanation
         // (the LLM has no location data), or overclaim. Case-insensitive.
         // Most entries match as word starts ("treat" → "treatment"); "certain(ly)"
         // is whole-word only, so "certainty" and "uncertain" stay allowed.
+        // "diagnos" (diagnosis, diagnose): Brainova is a learning aid, not a clinical tool.
         private static readonly Regex Banned = new(
-            @"\b(treat|therap|surg|chemo|radiation|medicat|prognos|surviv|cure|recommend|you should|locat|lobe|hemispher)\w*" +
+            @"\b(treat|therap|surg|chemo|radiation|medicat|prognos|surviv|cure|recommend|you should|locat|lobe|hemispher|diagnos)\w*" +
             @"|\bcertain(?:ly)?\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // The confidence level words, also as "highly" / "moderately". Whole words,
+        // so "below" or "slowly" do not count as "low".
+        private static readonly Regex LevelWord = new(
+            @"\b(high|moderate|low)(?:ly)?\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex Number = new(@"(?<![\w.])\d+(?:\.\d+)?", RegexOptions.Compiled);
@@ -67,8 +74,35 @@ namespace Brainova.BLL.Explanation
                 }
             }
 
+            // Last, so a note that breaks another rule is reported for that rule.
+            if (!NoteMatchesLevel(note, facts.ConfidenceLevel, out reason))
+                return null;
+
             reason = "";
             return text;
+        }
+
+        // The note must call the confidence by the given level and no other:
+        // a 48% near-tie described as "fairly sure" (no level word) or "high" is rejected.
+        private static bool NoteMatchesLevel(string note, string level, out string reason)
+        {
+            var words = LevelWord.Matches(note).Select(m => m.Groups[1].Value.ToLowerInvariant()).ToList();
+
+            if (!words.Contains(level))
+            {
+                reason = $"confidence note does not call the confidence '{level}'";
+                return false;
+            }
+
+            var other = words.FirstOrDefault(w => w != level);
+            if (other != null)
+            {
+                reason = $"confidence note calls a {level}-confidence result '{other}'";
+                return false;
+            }
+
+            reason = "";
+            return true;
         }
 
         private static bool TryParse(string content, out string summary, out string note)

@@ -134,14 +134,17 @@ namespace Brainova.Tests.Services
             result.Explanation.Should().Contain("The next most likely class was meningioma at under 1%.");
         }
 
+        // Each level tells the student what to do next, not just its name.
         [Theory]
-        [InlineData(0.95f, "This is a high-confidence result.")]
-        [InlineData(0.75f, "This is a moderate-confidence result.")]
-        [InlineData(0.45f, "This is a low-confidence result")]
-        public async Task ExplainAsync_DescribesTheConfidenceLevel(float top, string expected)
+        [InlineData(new[] { 0.95f, 0.03f, 0.01f, 0.01f },
+            "This is a high-confidence result, but a score is not proof, so still check the scan yourself.")]
+        [InlineData(new[] { 0.75f, 0.20f, 0.03f, 0.02f },
+            "This is a moderate-confidence result, so compare the scan against meningioma as well.")]
+        [InlineData(new[] { 0.48f, 0.06f, 0.05f, 0.41f },
+            "This is a low-confidence result: no class clearly stands out, so compare the scan against both glioma and pituitary.")]
+        public async Task ExplainAsync_DescribesTheConfidenceLevel(float[] probs, string expected)
         {
-            var rest = (1f - top) / 3f;
-            var mriCase = ArrangeCaseWithResult("glioma", top, rest, rest, rest);
+            var mriCase = ArrangeCaseWithResult("glioma", probs);
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -226,18 +229,79 @@ namespace Brainova.Tests.Services
         // LLM: accepted answers
         // ---------------------------------------------------------------------
 
+        // The LLM writes the summary only. The confidence note and the disclaimer
+        // always come from code: an LLM-written note failed the level check 12/12
+        // times on moderate and low results.
         [Fact]
-        public async Task ExplainAsync_WhenLlmAnswersWell_ReturnsLlmTextWithDisclaimer()
+        public async Task ExplainAsync_WhenLlmAnswersWell_ReturnsLlmSummary_ThenTheTemplateNote_ThenTheDisclaimer()
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
-            LlmReturns(GoodSummary, GoodNote);
+            LlmReturns(GoodSummary);
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
-            result.Explanation.Should().Be($"{GoodSummary} {GoodNote} {Disclaimer}");
+            result.Explanation.Should().Be($"{GoodSummary} {HighNote} {Disclaimer}");
             result.Source.Should().Be("llm");
             result.Model.Should().Be("qwen3:4b");
+        }
+
+        // The real scan that fell back to the template: pituitary 64%, glioma 31%.
+        [Fact]
+        public async Task ExplainAsync_ForAModerateResult_AddsTheModerateNoteNamingTheRunnerUp()
+        {
+            _options.Enabled = true;
+            var mriCase = ArrangeCaseWithResult("pituitary", 0.31f, 0.03f, 0.02f, 0.64f);
+            LlmReturns("The classifier predicts pituitary with 64% confidence, while glioma is the runner-up at 31%.");
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            result.Source.Should().Be("llm");
+            result.Explanation.Should().Be(
+                "The classifier predicts pituitary with 64% confidence, while glioma is the runner-up at 31%. " +
+                "This is a moderate-confidence result, so compare the scan against glioma as well. " +
+                Disclaimer);
+        }
+
+        // A model that ignores the schema and adds its own note: the note is never shown.
+        [Fact]
+        public async Task ExplainAsync_IgnoresAConfidenceNoteFromTheLlm()
+        {
+            _options.Enabled = true;
+            var (mriCase, _, _) = ArrangeGlioma();
+            LlmReturnsRaw(JsonSerializer.Serialize(new { summary = GoodSummary, confidence_note = "Fairly sure." }));
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            result.Source.Should().Be("llm");
+            result.Explanation.Should().Be($"{GoodSummary} {HighNote} {Disclaimer}");
+        }
+
+        // The summary does not have to name the level, but if it does, it must
+        // be the real one; the note after it says the level too.
+        [Fact]
+        public async Task ExplainAsync_AcceptsASummaryThatNamesTheRightLevel()
+        {
+            _options.Enabled = true;
+            var (mriCase, _, _) = ArrangeGlioma();
+            LlmReturns("The model predicted glioma with a high 94% confidence.");
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            result.Source.Should().Be("llm");
+        }
+
+        [Fact]
+        public async Task ExplainAsync_WhenSummaryCallsAModerateResultHigh_FallsBackToTemplate()
+        {
+            _options.Enabled = true;
+            var mriCase = ArrangeCaseWithResult("pituitary", 0.31f, 0.03f, 0.02f, 0.64f);
+            LlmReturns("The classifier predicts pituitary with high confidence (64%), ahead of glioma at 31%.");
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            result.Source.Should().Be("template");
+            result.Explanation.Should().Contain("moderate-confidence");
         }
 
         [Fact]
@@ -245,7 +309,7 @@ namespace Brainova.Tests.Services
         {
             _options.Enabled = true;
             var (mriCase, aiResult, aiRepo) = ArrangeGlioma();
-            LlmReturns(GoodSummary, GoodNote);
+            LlmReturns(GoodSummary);
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -265,7 +329,7 @@ namespace Brainova.Tests.Services
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
-            LlmReturns(summary, GoodNote);
+            LlmReturns(summary);
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -274,13 +338,13 @@ namespace Brainova.Tests.Services
 
         // Only the whole word "certain(ly)" is banned; honest wording stays allowed.
         [Theory]
-        [InlineData("This is a high score, but it does not represent medical certainty.")]
-        [InlineData("With high confidence, the classifier is less uncertain here than for a close call.")]
-        public async Task ExplainAsync_AllowsCertaintyAndUncertain(string note)
+        [InlineData("The model predicted glioma at 94%, which does not represent medical certainty.")]
+        [InlineData("The model predicted glioma at 94%, so it is less uncertain here than for a close call.")]
+        public async Task ExplainAsync_AllowsCertaintyAndUncertain(string summary)
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
-            LlmReturns(GoodSummary, note);
+            LlmReturns(summary);
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -293,7 +357,7 @@ namespace Brainova.Tests.Services
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
-            LlmReturnsRaw("```json\n" + ReplyJson(GoodSummary, GoodNote) + "\n```");
+            LlmReturnsRaw("```json\n" + ReplyJson(GoodSummary) + "\n```");
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -305,11 +369,11 @@ namespace Brainova.Tests.Services
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
-            LlmReturns("The model predicted glioma at 94%", "That is a high score");
+            LlmReturns("The model predicted glioma at 94%");
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
-            result.Explanation.Should().Be($"The model predicted glioma at 94%. That is a high score. {Disclaimer}");
+            result.Explanation.Should().Be($"The model predicted glioma at 94%. {HighNote} {Disclaimer}");
         }
 
         // ---------------------------------------------------------------------
@@ -324,7 +388,7 @@ namespace Brainova.Tests.Services
             LlmRequest? sent = null;
             _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))
                 .Callback<LlmRequest, CancellationToken>((r, _) => sent = r)
-                .ReturnsAsync(new LlmReply(ReplyJson("The model predicted no tumor at 95%.", GoodNote), "qwen3:4b"));
+                .ReturnsAsync(new LlmReply(ReplyJson("The model predicted no tumor at 95%."), "qwen3:4b"));
 
             await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -335,7 +399,7 @@ namespace Brainova.Tests.Services
                  .And.NotContain("notumor");
             sent.SystemPrompt.Should().Contain("Do not give medical advice");
             sent.JsonSchema["required"]!.AsArray().Select(n => n!.GetValue<string>())
-                .Should().BeEquivalentTo("summary", "confidence_note");
+                .Should().BeEquivalentTo("summary");
         }
 
         // Rounded to a whole 100%, Qwen3 4B kept writing "101% confidence" and
@@ -348,7 +412,7 @@ namespace Brainova.Tests.Services
             LlmRequest? sent = null;
             _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))
                 .Callback<LlmRequest, CancellationToken>((r, _) => sent = r)
-                .ReturnsAsync(new LlmReply(ReplyJson("The model predicted meningioma at 99.7%.", GoodNote), "qwen3:4b"));
+                .ReturnsAsync(new LlmReply(ReplyJson("The model predicted meningioma at 99.7%."), "qwen3:4b"));
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -357,28 +421,45 @@ namespace Brainova.Tests.Services
             result.Source.Should().Be("llm");
         }
 
-        // Fewer numbers in the note = fewer chances to invent one.
+        // The LLM writes only the summary; the code adds the confidence note.
         [Fact]
-        public async Task ExplainAsync_TellsTheLlmToKeepNumbersOutOfTheConfidenceNote()
+        public async Task ExplainAsync_TellsTheLlmToWriteOnlyTheSummary()
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
             LlmRequest? sent = null;
             _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))
                 .Callback<LlmRequest, CancellationToken>((r, _) => sent = r)
-                .ReturnsAsync(new LlmReply(ReplyJson(GoodSummary, GoodNote), "qwen3:4b"));
+                .ReturnsAsync(new LlmReply(ReplyJson(GoodSummary), "qwen3:4b"));
 
             await Sut.ExplainAsync(StudentId, mriCase.Id);
 
-            sent!.SystemPrompt.Should().Contain("\"confidence_note\": 1 sentence, with no numbers")
-                 .And.Contain("never certainty")
+            sent!.SystemPrompt.Should().Contain("exactly one string field")
+                 .And.Contain("Do not describe the confidence level in words")
+                 .And.NotContain("confidence_note");
+        }
+
+        [Fact]
+        public async Task ExplainAsync_TellsTheLlmNotToSayCertainOrDiagnosis()
+        {
+            _options.Enabled = true;
+            var (mriCase, _, _) = ArrangeGlioma();
+            LlmRequest? sent = null;
+            _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<LlmRequest, CancellationToken>((r, _) => sent = r)
+                .ReturnsAsync(new LlmReply(ReplyJson(GoodSummary), "qwen3:4b"));
+
+            await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            sent!.SystemPrompt.Should().Contain("never certainty")
                  // The validator bans "certain"; telling the model too took Qwen3 4B
                  // from 18/32 to 30/32 accepted answers.
-                 .And.Contain("do not use the word \"certain\"");
+                 .And.Contain("do not use the word \"certain\"")
+                 .And.Contain("do not use the word \"diagnosis\"");
         }
 
         // Left to judge the score itself, gpt-oss-20b called a 48% vs 41% near-tie
-        // "fairly sure". It gets the same level the template uses and only rewords it.
+        // "fairly sure". It still gets the level, so any level word it uses matches.
         [Theory]
         [InlineData(0.95f, "high")]
         [InlineData(0.90f, "high")]
@@ -392,56 +473,20 @@ namespace Brainova.Tests.Services
             LlmRequest? sent = null;
             _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))
                 .Callback<LlmRequest, CancellationToken>((r, _) => sent = r)
-                .ReturnsAsync(new LlmReply(ReplyJson(GoodSummary, GoodNote), "qwen3:4b"));
+                .ReturnsAsync(new LlmReply(ReplyJson(GoodSummary), "qwen3:4b"));
 
             await Sut.ExplainAsync(StudentId, mriCase.Id);
 
             sent!.UserPrompt.Should().Contain($"\"confidence_level\":\"{level}\"");
         }
 
+        // The exact overclaim seen with gpt-oss-20b on a near-tie, now in the summary.
         [Fact]
-        public async Task ExplainAsync_TellsTheLlmToUseTheGivenLevel_AndNotToSayDiagnosis()
-        {
-            _options.Enabled = true;
-            var (mriCase, _, _) = ArrangeGlioma();
-            LlmRequest? sent = null;
-            _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))
-                .Callback<LlmRequest, CancellationToken>((r, _) => sent = r)
-                .ReturnsAsync(new LlmReply(ReplyJson(GoodSummary, GoodNote), "qwen3:4b"));
-
-            await Sut.ExplainAsync(StudentId, mriCase.Id);
-
-            sent!.SystemPrompt.Should().Contain("exactly what confidence_level says")
-                 .And.Contain("do not use the word \"diagnosis\"");
-        }
-
-        // The level word may be inflected ("highly", "moderately"); any wording
-        // works as long as it matches the given level.
-        [Theory]
-        [InlineData(0.94f, 0.04f, "The model is highly confident in this prediction.")]
-        [InlineData(0.75f, 0.20f, "This is moderate confidence, so other classes stay plausible.")]
-        [InlineData(0.75f, 0.20f, "The model is moderately confident here.")]
-        [InlineData(0.48f, 0.41f, "Confidence is low and the scores are close, so compare the classes carefully.")]
-        public async Task ExplainAsync_AcceptsANoteThatMatchesTheLevel(float top, float runnerUp, string note)
-        {
-            _options.Enabled = true;
-            var mriCase = ArrangeCaseWithResult("glioma", top, runnerUp, 1 - top - runnerUp, 0f);
-            var pct = (int)Math.Round(top * 100);
-            LlmReturns($"The model predicted glioma with {pct}% confidence.", note);
-
-            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
-
-            result.Source.Should().Be("llm");
-        }
-
-        // The exact failure seen with gpt-oss-20b on a near-tie.
-        [Fact]
-        public async Task ExplainAsync_WhenNoteOverstatesALowLevel_FallsBackToTemplate()
+        public async Task ExplainAsync_WhenSummaryCallsALowResultHigh_FallsBackToTemplate()
         {
             _options.Enabled = true;
             var mriCase = ArrangeCaseWithResult("glioma", 0.48f, 0.41f, 0.06f, 0.05f);
-            LlmReturns("The classifier predicts glioma with 48% confidence, with meningioma at 41%.",
-                       "This confidence level indicates that the model is fairly sure of its prediction.");
+            LlmReturns("The classifier predicts glioma with high confidence at 48%, with meningioma at 41%.");
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -454,41 +499,49 @@ namespace Brainova.Tests.Services
         // ---------------------------------------------------------------------
 
         [Theory]
-        // not usable JSON
-        [InlineData(null, null, "not json")]
-        [InlineData(null, null, "{}")]
-        [InlineData(null, null, "{\"summary\":\"The model predicted glioma at 94%.\"}")]
-        [InlineData("", "High confidence.", null)]
-        // does not name the predicted class
-        [InlineData("The model is very sure about this scan at 94%.", "High confidence.", null)]
-        // a number that is not in the input
-        [InlineData("The model predicted glioma with 87% confidence.", "High confidence.", null)]
-        [InlineData("The model predicted glioma at 94%, which is above the usual 80% threshold.", "High confidence.", null)]
-        // medical advice / prognosis
-        [InlineData("The model predicted glioma at 94%.", "High confidence; treatment usually starts with surgery.", null)]
-        [InlineData("The model predicted glioma at 94%.", "High confidence, but the prognosis depends on grade.", null)]
-        [InlineData("The model predicted glioma at 94%.", "High confidence, so you should consult an oncologist.", null)]
-        // invented location (it has no location data)
-        [InlineData("The model predicted glioma at 94%, located in the frontal lobe.", "High confidence.", null)]
-        // overclaiming: a classifier score is never "certain"
-        [InlineData("The model predicted glioma at 94%.", "With high confidence, the classifier is certain the scan shows glioma.", null)]
-        [InlineData("The model predicted glioma at 94%.", "High confidence: it is certainly glioma.", null)]
-        [InlineData("The model predicted glioma at 94%.", "Certain, as the confidence is high.", null)]
-        // "diagnosis" turns a learning aid into a clinical claim
-        [InlineData("The model predicted glioma at 94%.", "High confidence, but not a definitive diagnosis.", null)]
-        [InlineData("The model predicted glioma at 94%.", "With high confidence, it helps diagnose glioma.", null)]
-        // the note must call a 94% result "high", and nothing else
-        [InlineData("The model predicted glioma at 94%.", "A score this strong means the model saw clear glioma-like patterns.", null)]
-        [InlineData("The model predicted glioma at 94%.", "This is a low-confidence result.", null)]
-        [InlineData("The model predicted glioma at 94%.", "This is a moderately confident result.", null)]
-        [InlineData("The model predicted glioma at 94%.", "Confidence is high, not low.", null)]
-        public async Task ExplainAsync_WhenLlmAnswerFailsAnyCheck_FallsBackToTemplate(
-            string? summary, string? note, string? raw)
+        [InlineData("not json")]
+        [InlineData("{}")]
+        [InlineData("{\"confidence_note\":\"High confidence.\"}")]
+        [InlineData("{\"summary\":94}")]
+        [InlineData("{\"summary\":\"  \"}")]
+        public async Task ExplainAsync_WhenLlmReplyIsNotUsableJson_FallsBackToTemplate(string raw)
         {
             _options.Enabled = true;
             var (mriCase, aiResult, _) = ArrangeGlioma();
-            if (raw != null) LlmReturnsRaw(raw);
-            else LlmReturns(summary!, note!);
+            LlmReturnsRaw(raw);
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            AssertTemplateFallback(result, aiResult);
+        }
+
+        [Theory]
+        // does not name the predicted class
+        [InlineData("The model is very sure about this scan at 94%.")]
+        // a number that is not in the input
+        [InlineData("The model predicted glioma with 87% confidence.")]
+        [InlineData("The model predicted glioma at 94%, which is above the usual 80% threshold.")]
+        // medical advice / prognosis
+        [InlineData("The model predicted glioma at 94%; treatment usually starts with surgery.")]
+        [InlineData("The model predicted glioma at 94%, but the prognosis depends on grade.")]
+        [InlineData("The model predicted glioma at 94%, so you should consult an oncologist.")]
+        // invented location (it has no location data)
+        [InlineData("The model predicted glioma at 94%, located in the frontal lobe.")]
+        // overclaiming: a classifier score is never "certain"
+        [InlineData("The model predicted glioma at 94%, so the classifier is certain.")]
+        [InlineData("The model predicted glioma at 94%: it is certainly glioma.")]
+        // "diagnosis" turns a learning aid into a clinical claim
+        [InlineData("The model predicted glioma at 94%, but this is not a definitive diagnosis.")]
+        [InlineData("The model's 94% score helps diagnose glioma.")]
+        // a level word other than the real one (94% is "high")
+        [InlineData("The model predicted glioma at 94%, a low-confidence result.")]
+        [InlineData("The model is moderately confident in glioma at 94%.")]
+        [InlineData("The model predicted glioma at 94%: high, not low.")]
+        public async Task ExplainAsync_WhenLlmSummaryFailsAnyCheck_FallsBackToTemplate(string summary)
+        {
+            _options.Enabled = true;
+            var (mriCase, aiResult, _) = ArrangeGlioma();
+            LlmReturns(summary);
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -500,7 +553,7 @@ namespace Brainova.Tests.Services
         {
             _options.Enabled = true;
             var (mriCase, aiResult, _) = ArrangeGlioma();
-            LlmReturns("The model predicted glioma at 94%. " + string.Concat(Enumerable.Repeat("It is glioma. ", 40)), GoodNote);
+            LlmReturns("The model predicted glioma at 94%. " + string.Concat(Enumerable.Repeat("It is glioma. ", 40)));
 
             var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -526,7 +579,7 @@ namespace Brainova.Tests.Services
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
-            LlmReturns("The model predicted glioma with 87% confidence.", GoodNote);
+            LlmReturns("The model predicted glioma with 87% confidence.");
 
             await Sut.ExplainAsync(StudentId, mriCase.Id);
 
@@ -539,12 +592,12 @@ namespace Brainova.Tests.Services
         {
             _options.Enabled = true;
             var (mriCase, _, _) = ArrangeGlioma();
-            LlmReturns(GoodSummary, "This 101% confidence level means it is certain.");
+            LlmReturns("The model predicted glioma at 94%, so this 101% confidence level means it is certain.");
 
             await Sut.ExplainAsync(StudentId, mriCase.Id);
 
             _logger.Entries.Should().Contain(e => e.Level == LogLevel.Warning
-                                               && e.Message.Contains("This 101% confidence level"));
+                                               && e.Message.Contains("this 101% confidence level"));
         }
 
         // No numbers to check against → do not even ask the LLM.
@@ -586,8 +639,9 @@ namespace Brainova.Tests.Services
 
         private const string GoodSummary =
             "The model predicted glioma with 94% confidence, and meningioma was a distant second at 4%.";
-        private const string GoodNote =
-            "A score this high means the model saw strong glioma-like patterns in this scan.";
+        // What the code adds after the summary for a high (>= 90%) result.
+        private const string HighNote =
+            "This is a high-confidence result, but a score is not proof, so still check the scan yourself.";
 
         // glioma 94%, runner-up meningioma 4%
         private (MriCase, AiResult, Mock<Brainova.DAL.Repositories.Interface.IGenericRepository<AiResult>>) ArrangeGlioma()
@@ -599,10 +653,10 @@ namespace Brainova.Tests.Services
             return (mriCase, aiResult, aiRepo);
         }
 
-        private static string ReplyJson(string summary, string note)
-            => JsonSerializer.Serialize(new { summary, confidence_note = note });
+        private static string ReplyJson(string summary)
+            => JsonSerializer.Serialize(new { summary });
 
-        private void LlmReturns(string summary, string note) => LlmReturnsRaw(ReplyJson(summary, note));
+        private void LlmReturns(string summary) => LlmReturnsRaw(ReplyJson(summary));
 
         private void LlmReturnsRaw(string content)
             => _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))

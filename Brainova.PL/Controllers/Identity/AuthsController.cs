@@ -88,7 +88,7 @@ namespace Brainova.PL.Areas.Identity.Controllers
             {
                 Path = "/",
                 Secure = !_env.IsDevelopment(),
-                SameSite = SameSiteMode.None
+                SameSite = CookieSameSite
             };
             // Match the Partitioned flag used when the cookie was originally set —
             // browsers won't delete a partitioned cookie via a non-partitioned Set-Cookie.
@@ -152,13 +152,19 @@ namespace Brainova.PL.Areas.Identity.Controllers
 
         // ─── Helpers ────────────────────────────────────────────────────────────
 
+        // Browsers drop SameSite=None cookies that are not Secure, and Development
+        // runs on plain http. Locally the frontend (localhost:5173) and the API
+        // (localhost:5085) count as the same site, so Lax is enough there.
+        private SameSiteMode CookieSameSite
+            => _env.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.None;
+
         private CookieOptions BuildAuthCookieOptions(DateTime expiresUtc)
         {
             var options = new CookieOptions
             {
                 HttpOnly = true,                                  // blocks JS access (XSS protection)
                 Secure = !_env.IsDevelopment(),                   // HTTPS-only in non-dev
-                SameSite = SameSiteMode.None,                     // frontend is on a different origin
+                SameSite = CookieSameSite,                        // frontend is on a different origin
                 Path = "/",
                 Expires = new DateTimeOffset(expiresUtc, TimeSpan.Zero)
             };

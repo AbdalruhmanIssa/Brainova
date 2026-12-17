@@ -11,8 +11,7 @@ namespace Brainova.BLL.Explanation
     /// </summary>
     internal static class ExplanationValidator
     {
-        private const int MaxPartLength = 400;
-        private const int MaxTotalLength = 600;
+        private const int MaxLength = 400;
 
         // Wording that would turn an explanation into advice, invent a location
         // (the LLM has no location data), or overclaim. Case-insensitive.
@@ -34,18 +33,19 @@ namespace Brainova.BLL.Explanation
 
         private static readonly Regex CodeFence = new(@"^```(?:json)?\s*|\s*```$", RegexOptions.Compiled);
 
-        /// <returns>The final text (without disclaimer), or null with a reason.</returns>
+        /// <returns>The accepted summary, or null with a reason. The caller adds
+        /// the confidence note and the disclaimer.</returns>
         public static string? TryAccept(string content, ExplanationFacts facts, out string reason)
         {
-            if (!TryParse(content, out var summary, out var note))
+            if (!TryParse(content, out var summary))
             {
                 reason = "answer is not the expected JSON object";
                 return null;
             }
 
-            var text = $"{EndSentence(summary)} {EndSentence(note)}";
+            var text = EndSentence(summary);
 
-            if (summary.Length > MaxPartLength || note.Length > MaxPartLength || text.Length > MaxTotalLength)
+            if (text.Length > MaxLength)
             {
                 reason = $"answer is too long ({text.Length} chars)";
                 return null;
@@ -74,52 +74,37 @@ namespace Brainova.BLL.Explanation
                 }
             }
 
-            // Last, so a note that breaks another rule is reported for that rule.
-            if (!NoteMatchesLevel(note, facts.ConfidenceLevel, out reason))
+            // The summary need not name the level (the note after it does), but a
+            // level word it uses must be the real one: "high confidence" on a 64%
+            // result would contradict the "moderate-confidence" note.
+            var other = LevelWord.Matches(text)
+                .Select(m => m.Groups[1].Value.ToLowerInvariant())
+                .FirstOrDefault(w => w != facts.ConfidenceLevel);
+            if (other != null)
+            {
+                reason = $"answer calls a {facts.ConfidenceLevel}-confidence result '{other}'";
                 return null;
+            }
 
             reason = "";
             return text;
         }
 
-        // The note must call the confidence by the given level and no other:
-        // a 48% near-tie described as "fairly sure" (no level word) or "high" is rejected.
-        private static bool NoteMatchesLevel(string note, string level, out string reason)
+        // Only "summary" is read; any other field (e.g. a note the model added
+        // on its own) is ignored and never shown.
+        private static bool TryParse(string content, out string summary)
         {
-            var words = LevelWord.Matches(note).Select(m => m.Groups[1].Value.ToLowerInvariant()).ToList();
-
-            if (!words.Contains(level))
-            {
-                reason = $"confidence note does not call the confidence '{level}'";
-                return false;
-            }
-
-            var other = words.FirstOrDefault(w => w != level);
-            if (other != null)
-            {
-                reason = $"confidence note calls a {level}-confidence result '{other}'";
-                return false;
-            }
-
-            reason = "";
-            return true;
-        }
-
-        private static bool TryParse(string content, out string summary, out string note)
-        {
-            summary = note = "";
+            summary = "";
             try
             {
                 using var doc = JsonDocument.Parse(CodeFence.Replace(content.Trim(), ""));
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object
-                    || !root.TryGetProperty("summary", out var s) || s.ValueKind != JsonValueKind.String
-                    || !root.TryGetProperty("confidence_note", out var n) || n.ValueKind != JsonValueKind.String)
+                    || !root.TryGetProperty("summary", out var s) || s.ValueKind != JsonValueKind.String)
                     return false;
 
                 summary = s.GetString()!.Trim();
-                note = n.GetString()!.Trim();
-                return summary.Length > 0 && note.Length > 0;
+                return summary.Length > 0;
             }
             catch (JsonException)
             {

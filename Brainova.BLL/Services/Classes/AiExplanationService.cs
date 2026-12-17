@@ -15,7 +15,8 @@ namespace Brainova.BLL.Services.Classes
     /// Turns a saved AI prediction into a few plain sentences for a student.
     /// It explains the classifier's output; it never changes or questions it.
     ///
-    /// Flow: cached answer → else LLM (if enabled) → checked in code → cached.
+    /// Flow: cached answer → else LLM summary (if enabled) → checked in code →
+    /// plus the code-written confidence note and disclaimer → cached.
     /// Anything going wrong with the LLM gives the fixed template instead,
     /// which is not cached.
     /// </summary>
@@ -116,8 +117,9 @@ namespace Brainova.BLL.Services.Classes
 
                 return new ExplanationResponse
                 {
-                    // The disclaimer is always added here, never trusted to the model.
-                    Explanation = $"{text} {ExplanationTemplate.Disclaimer}",
+                    // The LLM writes only the summary. The confidence note and the
+                    // disclaimer are always added here, never trusted to the model.
+                    Explanation = $"{text} {ExplanationTemplate.ConfidenceNote(facts)} {ExplanationTemplate.Disclaimer}",
                     Source = SourceLlm,
                     Model = reply.Model
                 };

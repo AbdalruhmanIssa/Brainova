@@ -17,23 +17,23 @@ namespace Brainova.BLL.Explanation
             "Do not give medical advice, treatment suggestions, or prognosis.\n" +
             "Do not say where in the brain anything is; you have no location data.\n" +
             "Use only the numbers in the data, written as percentages.\n" +
-            "Answer with a JSON object with exactly two string fields:\n" +
-            "\"summary\": 1-2 sentences stating the predicted class, its confidence and the runner-up class.\n" +
-            "\"confidence_note\": 1 sentence, with no numbers, on what this confidence level means for a student reviewing the scan. " +
-            "Call the confidence exactly what confidence_level says (\"high\", \"moderate\" or \"low\") and use none of the other two words. " +
+            "Answer with a JSON object with exactly one string field:\n" +
+            "\"summary\": 1-2 sentences stating the predicted class, its confidence and the runner-up class. " +
+            "Do not describe the confidence level in words (such as high or low); the app adds a note about it. " +
             "A classifier score is never certainty: do not use the word \"certain\"; say \"confident\" instead. " +
             "This is a learning aid, not a clinical tool: do not use the word \"diagnosis\".";
 
-        // { "summary": string, "confidence_note": string }, nothing else.
+        // { "summary": string }, nothing else. The confidence note is written in
+        // code (ExplanationTemplate.ConfidenceNote): an LLM-written note failed
+        // the level check on 12 of 12 moderate and low results.
         public static readonly JsonObject Schema = new()
         {
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["summary"] = new JsonObject { ["type"] = "string" },
-                ["confidence_note"] = new JsonObject { ["type"] = "string" }
+                ["summary"] = new JsonObject { ["type"] = "string" }
             },
-            ["required"] = new JsonArray("summary", "confidence_note"),
+            ["required"] = new JsonArray("summary"),
             ["additionalProperties"] = false
         };
 

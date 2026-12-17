@@ -40,6 +40,12 @@ namespace Brainova.BLL.Explanation
         public double TopPercentPrecise => Math.Round((double)TopProbability * 100, 1, MidpointRounding.AwayFromZero);
         public double RunnerUpPercentPrecise => Math.Round((double)RunnerUpProbability * 100, 1, MidpointRounding.AwayFromZero);
 
+        // What the LLM is sent: the one-decimal number, or text at the extremes.
+        // Sent 100.0 and 0.0, gpt-oss-20b wrote "100% confidence ... at 0%"; a
+        // classifier score is never exactly either.
+        public object TopPercentForLlm => TopPercentPrecise >= 100 ? "over 99.9" : TopPercentPrecise;
+        public object RunnerUpPercentForLlm => RunnerUpPercentPrecise <= 0 ? "under 0.1" : RunnerUpPercentPrecise;
+
         public static ExplanationFacts From(string label, string? probabilitiesJson)
         {
             var probs = TryParseProbabilities(probabilitiesJson);
@@ -63,11 +69,13 @@ namespace Brainova.BLL.Explanation
             };
         }
 
-        // "94%", or "under 1%" when it rounds to zero.
+        // "94%", "under 1%" when it rounds to zero, "over 99%" when it rounds to 100.
         public static string FormatPercent(float p)
         {
             var rounded = RoundPercent(p);
-            return rounded < 1 ? "under 1%" : rounded.ToString(CultureInfo.InvariantCulture) + "%";
+            if (rounded < 1) return "under 1%";
+            if (rounded >= 100) return "over 99%";
+            return rounded.ToString(CultureInfo.InvariantCulture) + "%";
         }
 
         public static string Display(string label) => label == "notumor" ? "no tumor" : label;

@@ -94,6 +94,10 @@ namespace Brainova.DAL.Data
                     .IsRequired()
                     .HasMaxLength(200);
 
+                e.Property(x => x.ExplanationText).HasMaxLength(2000);
+                e.Property(x => x.ExplanationSource).HasMaxLength(20);
+                e.Property(x => x.ExplanationModel).HasMaxLength(200);
+
                
 
                 // 1-1: AiResult belongs to exactly 1 case, and each case has max 1 AiResult

@@ -1,5 +1,6 @@
 ﻿using Brainova.BLL.Exceptions;
 using Brainova.BLL.Hubs;
+using Brainova.BLL.Options;
 using Brainova.BLL.Services.Classes;
 using Brainova.BLL.Services.Interface;
 using Brainova.DAL.Data;
@@ -94,6 +95,7 @@ builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IFileService, FileService>();
 builder.Services.AddScoped<IMriCaseService, MriCaseService>();
 builder.Services.AddScoped<IAiResultService, AiResultService>();
+builder.Services.AddScoped<IAiExplanationService, AiExplanationService>();
 builder.Services.AddScoped<IReportQuestionService, ReportQuestionService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 builder.Services.AddScoped<IReportPdfService, ReportPdfService>();
@@ -117,6 +119,20 @@ builder.Services.AddHttpClient("GradCamClient", client =>
     client.BaseAddress = new Uri("https://brainova-ai-1031567223264.europe-west1.run.app/");
     client.Timeout = TimeSpan.FromMinutes(5);
 });
+
+// 2b) LLM for "Explain this result" (any OpenAI-compatible server: Ollama, vLLM, Groq, Gemini).
+// Off by default; see the "Llm" section in appsettings. Bad config fails at startup.
+builder.Services.AddOptions<LlmOptions>()
+    .Bind(builder.Configuration.GetSection(LlmOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddHttpClient(OpenAiCompatibleLlmClient.HttpClientName, client =>
+{
+    // Backstop only: the real per-call deadline is Llm:TimeoutSeconds (max 120).
+    client.Timeout = TimeSpan.FromSeconds(130);
+});
+builder.Services.AddScoped<ILlmClient, OpenAiCompatibleLlmClient>();
 
 // 3) CORS Configuration
 // NOTE: SignalR WebSockets require AllowCredentials(), and AllowCredentials

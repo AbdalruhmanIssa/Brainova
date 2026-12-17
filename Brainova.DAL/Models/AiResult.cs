@@ -17,6 +17,11 @@ namespace Brainova.DAL.Modles
         // gradcam saved on disk like you already do
         public string GradcamFileName { get; set; } = default!;
 
-       
+        // Cached "Explain this result" text. Only LLM answers are stored;
+        // template fallbacks are not, so a later LLM run can still fill them.
+        public string? ExplanationText { get; set; }
+        public string? ExplanationSource { get; set; } // "llm"
+        public string? ExplanationModel { get; set; }  // e.g. "qwen3:4b"
+
     }
 }

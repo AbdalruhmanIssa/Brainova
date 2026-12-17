@@ -134,6 +134,20 @@ namespace Brainova.Tests.Services
             result.Explanation.Should().Contain("The next most likely class was meningioma at under 1%.");
         }
 
+        // A classifier score is never exactly 100%: 99.7% must not round up to it.
+        [Theory]
+        [InlineData(new[] { 0.997f, 0.002f, 0.0005f, 0.0005f })]
+        [InlineData(new[] { 1f, 3.2e-15f, 0f, 0f })]
+        public async Task ExplainAsync_WhenTopRoundsTo100_SaysOver99Percent(float[] probs)
+        {
+            var mriCase = ArrangeCaseWithResult("glioma", probs);
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            result.Explanation.Should().Contain("The model predicted glioma with over 99% confidence.")
+                  .And.NotContain("100%");
+        }
+
         // Each level tells the student what to do next, not just its name.
         [Theory]
         [InlineData(new[] { 0.95f, 0.03f, 0.01f, 0.01f },
@@ -419,6 +433,56 @@ namespace Brainova.Tests.Services
             sent!.UserPrompt.Should().Contain("\"confidence_pct\":99.7")
                  .And.Contain("\"runner_up\":{\"class\":\"pituitary\",\"pct\":0.3}");
             result.Source.Should().Be("llm");
+        }
+
+        // Sent as 100.0 / 0.0, gpt-oss-20b wrote "100% confidence ... at 0%".
+        // At the extremes the LLM gets text instead of a rounded number.
+        [Fact]
+        public async Task ExplainAsync_WhenScoresRoundTo100And0_SendsOverAndUnderInstead()
+        {
+            _options.Enabled = true;
+            var mriCase = ArrangeCaseWithResult("glioma", 1f, 3.2e-15f, 0f, 0f);
+            LlmRequest? sent = null;
+            _llm.Setup(l => l.CompleteAsync(It.IsAny<LlmRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<LlmRequest, CancellationToken>((r, _) => sent = r)
+                .ReturnsAsync(new LlmReply(ReplyJson("The model predicted glioma with over 99.9% confidence."), "qwen3:4b"));
+
+            await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            sent!.UserPrompt.Should().Contain("\"confidence_pct\":\"over 99.9\"")
+                 .And.Contain("\"runner_up\":{\"class\":\"meningioma\",\"pct\":\"under 0.1\"}");
+            sent.SystemPrompt.Should().Contain("never write 100% or 0%");
+        }
+
+        [Fact]
+        public async Task ExplainAsync_AcceptsOverAndUnderWording()
+        {
+            _options.Enabled = true;
+            var mriCase = ArrangeCaseWithResult("glioma", 1f, 3.2e-15f, 0f, 0f);
+            LlmReturns("The model predicted glioma with over 99.9% confidence, and meningioma was under 0.1%.");
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            result.Source.Should().Be("llm");
+        }
+
+        // Rejected even when the real score rounds to it: a classifier score is
+        // never certainty, and "0%" says a class was ruled out.
+        [Theory]
+        [InlineData("The model predicted glioma with 100% confidence.")]
+        [InlineData("The model predicted glioma with 100.0% confidence.")]
+        [InlineData("The model predicted glioma with 100 percent confidence.")]
+        [InlineData("The model predicted glioma with over 99.9% confidence, and meningioma was 0%.")]
+        [InlineData("The model predicted glioma with over 99.9% confidence, and meningioma was 0.0%.")]
+        public async Task ExplainAsync_WhenSummarySays100Or0Percent_FallsBackToTemplate(string summary)
+        {
+            _options.Enabled = true;
+            var mriCase = ArrangeCaseWithResult("glioma", 1f, 3.2e-15f, 0f, 0f);
+            LlmReturns(summary);
+
+            var result = await Sut.ExplainAsync(StudentId, mriCase.Id);
+
+            result.Source.Should().Be("template");
         }
 
         // The LLM writes only the summary; the code adds the confidence note.

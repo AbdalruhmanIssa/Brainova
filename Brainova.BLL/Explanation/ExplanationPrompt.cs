@@ -16,7 +16,8 @@ namespace Brainova.BLL.Explanation
             "Use ONLY the data provided. Do not change or question the predicted class.\n" +
             "Do not give medical advice, treatment suggestions, or prognosis.\n" +
             "Do not say where in the brain anything is; you have no location data.\n" +
-            "Use only the numbers in the data, written as percentages.\n" +
+            "Use only the numbers in the data, written as percentages. " +
+            "A value given as text, like \"over 99.9\" or \"under 0.1\", is written the same way (\"over 99.9%\"); never write 100% or 0%.\n" +
             "Answer with a JSON object with exactly one string field:\n" +
             "\"summary\": 1-2 sentences stating the predicted class, its confidence and the runner-up class. " +
             "Do not describe the confidence level in words (such as high or low); the app adds a note about it. " +
@@ -42,9 +43,9 @@ namespace Brainova.BLL.Explanation
             var data = new
             {
                 prediction = facts.DisplayName,
-                confidence_pct = facts.TopPercentPrecise,
+                confidence_pct = facts.TopPercentForLlm,
                 confidence_level = facts.ConfidenceLevel,
-                runner_up = new { @class = facts.RunnerUpDisplayName, pct = facts.RunnerUpPercentPrecise },
+                runner_up = new { @class = facts.RunnerUpDisplayName, pct = facts.RunnerUpPercentForLlm },
                 classes = ExplanationFacts.ClassNames.Select(ExplanationFacts.Display)
             };
 

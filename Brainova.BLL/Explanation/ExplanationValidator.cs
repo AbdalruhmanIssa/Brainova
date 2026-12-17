@@ -29,6 +29,13 @@ namespace Brainova.BLL.Explanation
             @"\b(high|moderate|low)(?:ly)?\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // "100%" or "0%" (also "100.0%", "0 percent"): a classifier score is never
+        // certainty, and 0% says a class was ruled out. Rejected even when the
+        // real score rounds to it.
+        private static readonly Regex AbsolutePercent = new(
+            @"(?<![\w.])(?:100|0)(?:\.0+)?\s*(?:%|percent\b)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly Regex Number = new(@"(?<![\w.])\d+(?:\.\d+)?", RegexOptions.Compiled);
 
         private static readonly Regex CodeFence = new(@"^```(?:json)?\s*|\s*```$", RegexOptions.Compiled);
@@ -61,6 +68,13 @@ namespace Brainova.BLL.Explanation
             if (banned.Success)
             {
                 reason = $"answer uses banned wording '{banned.Value}'";
+                return null;
+            }
+
+            var absolute = AbsolutePercent.Match(text);
+            if (absolute.Success)
+            {
+                reason = $"answer says '{absolute.Value}'";
                 return null;
             }
 

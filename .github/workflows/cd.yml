@@ -7,7 +7,7 @@
 #   `brainova-backend` App Service, then calls /health/ready to prove the new
 #   version started and can reach the database.
 #
-# It NEVER runs by itself. Publishing from Visual Studio still works exactly
+# Runs EVERY merge to main (docs-only changes skipped), or by hand. Publishing from Visual Studio still works exactly
 # as before; this is just a second, cleaner way in (always tested code from
 # `main`, never whatever happens to be in your working folder).
 #
@@ -27,6 +27,11 @@ name: deploy
 #   push:
 #     branches: [main]
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
 
 # Deploying only needs to READ the code. The Azure credentials come from the

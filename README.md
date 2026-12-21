@@ -42,9 +42,11 @@
 - [Authentication & Security](#-authentication--security)
 - [Real-Time Notifications](#-real-time-notifications)
 - [AI Integration](#-ai-integration)
+- [Explain This Result (LLM)](#-explain-this-result-llm)
 - [Data Model](#-data-model)
 - [Getting Started](#-getting-started)
 - [Configuration](#-configuration)
+- [Testing & CI/CD](#-testing--cicd)
 - [Deployment Notes](#-deployment-notes)
 - [Documentation](#-documentation)
 - [Team & Credits](#-team--credits)
@@ -160,6 +162,7 @@ Every service is interface-driven (`IXxxService` → `XxxService`) and registere
 ## ✨ Key Features
 
 - 🧠 **Explainable AI predictions** — 4-class brain-tumor classification with Grad-CAM heatmaps, proxied through the backend for consistency and persistence.
+- 💡 **Plain-language explanations** — "explain this result" turns a prediction into a few sentences for the student, written by an optional LLM and checked in code, with a fixed template as the fallback.
 - 📝 **Supervisor-authored questionnaires** — supervisors define, edit, and toggle the structured report questions their students must answer per case.
 - 🔁 **Full case lifecycle management** — upload, predict, report, review; every transition validated server-side.
 - 💬 **Feedback system with read tracking** — supervisors comment on reports; students see unseen counts and can mark feedback seen.
@@ -171,6 +174,7 @@ Every service is interface-driven (`IXxxService` → `XxxService`) and registere
 - ✉️ **Complete identity flows** — email confirmation, forgot/reset password, admin-provisioned accounts with set-password onboarding.
 - 🚫 **User moderation** — block/unblock users, bulk delete, role changes, and lockout protection against brute force.
 - 🌱 **Self-bootstrapping** — automatic migrations, role seeding, and initial user seeding on startup.
+- ✅ **Tested and shipped by pipeline** — 270+ unit tests run on every push and PR; a GitHub Actions workflow builds, tests and deploys to Azure.
 
 ---
 
@@ -185,11 +189,13 @@ Every service is interface-driven (`IXxxService` → `XxxService`) and registere
 | Object mapping | **Mapster** |
 | PDF generation | **QuestPDF** |
 | Image processing | **SixLabors.ImageSharp** |
-| ML runtime (local inference option) | **Microsoft.ML.OnnxRuntime** (EfficientNet-B1 ONNX model) |
 | API docs | **OpenAPI + Scalar** (dev) |
 | Logging | **Serilog** — structured logs, one line per request, console everywhere + rolling file in dev |
 | Email | SMTP via `IEmailSender` |
 | AI microservice | FastAPI + TensorFlow on **Google Cloud Run** (see [Brainova_AI](https://github.com/AbdalruhmanIssa/Brainova_AI)) |
+| LLM explanations *(optional)* | Any **OpenAI-compatible** `/chat/completions` server — Ollama, vLLM, Groq, Gemini |
+| Testing | **xUnit** · **Moq** · **MockQueryable** · **FluentAssertions** |
+| CI/CD | **GitHub Actions** — build & test, gitleaks secret scan, auto-deploy to Azure on merge to main |
 | Hosting | **Azure App Service** + MonsterASP mirror |
 
 ---
@@ -205,27 +211,32 @@ Brainova/
 │   │   ├── SuperAdmin/           #   Admin provisioning, role & password control
 │   │   ├── Student/              #   Cases, AI results, reports, feedback, dashboard
 │   │   ├── Supervisor/           #   Review queue, questions, feedback, students
-│   │   └── AiTumorsController.cs #   AI bridge — Grad-CAM, health checks
-│   ├── Middlewares/              #   Global exception → uniform JSON errors
-│   ├── App_Data/                 #   Stored MRI uploads & Grad-CAM images
-│   ├── wwwroot/Models/           #   ONNX model (local inference option)
-│   └── Program.cs                #   DI, auth pipeline, CORS, SignalR, seeding
+│   │   ├── AiTumorsController.cs #   AI bridge — open demo Grad-CAM, AI health check
+│   │   └── CaseImagesController.cs # Owner/supervisor-only MRI & Grad-CAM images
+│   ├── App_Data/                 #   Stored MRI uploads & Grad-CAM images (not in git)
+│   └── Program.cs                #   DI, auth pipeline, CORS, SignalR, Serilog, health, seeding
 │
 ├── Brainova.BLL/                 # 🧠 Business Logic Layer
-│   ├── Services/                 #   Interface/ + Classes/ — 12 domain services
-│   ├── DTOs/                     #   Auth, User, Request, Response, Realtime
+│   ├── Services/                 #   Interface/ + Classes/ — domain services + LLM client
+│   ├── Explanation/              #   Facts, prompt, template & validator for "explain this result"
+│   ├── Options/                  #   LlmOptions (validated at startup)
+│   ├── DTOs/                     #   Auth, User, Request, Response, Realtime, Llm
 │   ├── Hubs/                     #   NotificationHub (SignalR)
 │   ├── Mapping/                  #   Mapster configuration
-│   ├── Validation/               #   Custom validation attributes
-│   └── Exceptions/               #   Domain exceptions + API exception middleware
+│   └── Exceptions/               #   Domain exceptions + global exception middleware
 │
 ├── Brainova.DAL/                 # 🗄 Data Access Layer
 │   ├── Data/                     #   AppDbContext, entity Configs, Migrations
-│   ├── Modles/                   #   Entities: MriCase, AiResult, Report, …
+│   ├── Models/                   #   Entities: MriCase, AiResult, Report, …
 │   ├── Enums/                    #   CaseStatus, ReportQuestionType
 │   ├── Repositories/             #   Generic repository + Unit of Work
 │   └── Utilites/                 #   SeedData (roles, users, migration on boot)
-
+│
+├── Brainova.Tests/               # ✅ Unit tests (xUnit + Moq + FluentAssertions)
+│   ├── Services/                 #   One test class per service
+│   └── Middleware/               #   Exception middleware tests
+│
+└── .github/workflows/            # ⚙️ ci.yml · cd.yml · secret-scan.yml
 ```
 
 ---
@@ -264,8 +275,8 @@ All endpoints are prefixed with `/api`. Routes are organized by **area** (role).
 | GET | `/csrf-token` | Issue antiforgery (XSRF) token for cookie mode |
 | POST | `/register-student` | Student self-registration (email confirmation required) |
 | GET | `/confirm-email` | Email confirmation callback |
-| POST | `/forgot-password` | Send password-reset email |
-| POST | `/reset-password` | Reset password with token |
+| POST | `/forgot-password` | Email a 4-digit reset code (same answer whether or not the email is registered) |
+| POST | `/reset-password` | Reset password with the emailed code |
 | POST | `/set-password` | First-time password for admin-provisioned accounts |
 
 </details>
@@ -298,6 +309,7 @@ All endpoints are prefixed with `/api`. Routes are organized by **area** (role).
 | POST | `/MriCases/upload` | Upload a brain MRI image |
 | GET | `/MriCases/my-cases` | List own cases with status |
 | POST | `/AIResults/{caseId}/predict` | Run AI prediction on a case |
+| POST | `/AIResults/{caseId}/explanation` | Plain-language explanation of the case's prediction ([details](#-explain-this-result-llm)) |
 | GET | `/Reports/questions` | Get supervisor's questionnaire |
 | POST | `/Reports/submit` | Submit diagnostic report answers |
 | GET | `/Reports/{reportId}/pdf` | Download case report as PDF |
@@ -360,6 +372,12 @@ Error responses follow one uniform shape across the entire API (enforced by glob
 { "success": false, "message": "Human-readable error message" }
 ```
 
+Unexpected errors return `500` with a generic message and a `traceId` — never the exception text or stack trace. The same `traceId` is in the server log next to the full error, so a user's screenshot leads straight to it:
+
+```json
+{ "success": false, "message": "Unexpected server error.", "traceId": "0HN8…" }
+```
+
 ---
 
 ## 🔐 Authentication & Security
@@ -383,8 +401,13 @@ Additional hardening baked in:
 
 - 🔒 **ASP.NET Core Identity** password policy (length, case, digits), unique emails, and **email confirmation required** before login.
 - 🛡 **Lockout** after 5 failed attempts (brute-force protection) plus an application-level `IsBlocked` flag.
+- 🔢 **Password-reset brute-force protection** — reset codes expire after 15 minutes, and 5 wrong guesses lock resets for that account for an hour. The limit is per user, not per code, so requesting a fresh code doesn't reset the count.
+- 🙈 **No account enumeration** — `/forgot-password` gives the same answer for unknown emails, so it can't be used to find out who is registered.
 - 🔑 JWT secrets are **Base64-encoded symmetric keys** with full issuer/audience/lifetime validation and zero clock skew.
 - 🌐 **Forwarded-headers middleware** properly configured for TLS-terminating proxies (Render/Azure) — so `Secure` cookies survive, including on iOS Safari.
+- 🍪 Auth and XSRF cookies are `SameSite=None; Secure` in production and `SameSite=Lax` in Development, where the API runs on plain HTTP and browsers would drop a non-secure `SameSite=None` cookie.
+- 🖼 **Case images are private** — an MRI or Grad-CAM image is served only to the student who owns the case and that student's supervisor.
+- 📝 **Auth events are logged** (logins, failed logins, lockouts, resets) without passwords or codes.
 - 📶 SignalR connections authenticate via `?access_token=` query string (WebSocket upgrade can't carry headers), scoped to `/hubs` paths only.
 
 ---
@@ -413,15 +436,77 @@ The backend talks to the [Brainova_AI](https://github.com/AbdalruhmanIssa/Braino
   <br><sub><i>A real prediction: the model classifies the MRI as <b>meningioma</b> and the Grad-CAM heatmap (left) shows the region that drove the decision.</i></sub>
 </p>
 
-An **ONNX runtime path** (EfficientNet-B1 exported to `brainova_effnetb1.onnx`) also ships with the backend as a local-inference option — useful for offline dev without the Python service.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/app-mri.png" alt="The live app showing the uploaded coronal brain MRI next to a meningioma prediction and its explanation"></td>
+    <td width="50%"><img src="docs/images/app-gradcam.png" alt="The same case with the Grad-CAM heatmap overlaid, the hot region sitting on the tumor"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><i>The case in the live app: the uploaded MRI…</i></sub></td>
+    <td align="center"><sub><i>…and the Grad-CAM overlay, with the hot region on the tumor.</i></sub></td>
+  </tr>
+</table>
+
+All inference happens in the AI service; the backend ships no ML runtime of its own.
 
 > Model training lives in the AI repo: trained on the [Kaggle Brain Tumor MRI Dataset](https://www.kaggle.com/datasets/masoudnickparvar/brain-tumor-mri-dataset) with brain-region cropping, 240×240 input, transfer learning, and test-time augmentation.
 
 ---
 
+## 💡 Explain This Result (LLM)
+
+`POST /api/Student/AIResults/{caseId}/explanation` turns a saved prediction into a few plain sentences a student can read. It explains the classifier's output — it never changes or second-guesses it.
+
+```json
+{
+  "explanation": "The model predicted meningioma with 94% confidence. … This is a high-confidence result, but a score is not proof, so still check the scan yourself. AI-assisted result for learning; not a medical diagnosis.",
+  "source": "llm",
+  "model": "qwen3:4b"
+}
+```
+
+<p align="center">
+  <img src="docs/images/postman-explanation.png" alt="POST /explanation returning a template answer with source template and model null" width="850">
+  <br><sub><i>With the LLM off (or rejected), the answer comes from the fixed template: <code>"source": "template"</code>, <code>"model": null</code>.</i></sub>
+</p>
+
+```
+cached answer? ──yes──► return it
+      │ no
+LLM enabled? ──no──► fixed template
+      │ yes
+LLM writes a one-line summary ──► validator checks it in code ──fail──► fixed template
+      │ pass
+summary + confidence note + disclaimer ──► saved on the AiResult ──► returned
+```
+
+<p align="center">
+  <img src="docs/images/explanation-llm.png" alt="Frontend showing a pituitary prediction at 63.83% with an LLM-written explanation and a moderate-confidence note" width="850">
+  <br><sub><i>An LLM answer in the app (gpt-oss-20b): the summary uses the real numbers, and code adds the moderate-confidence note and the disclaimer.</i></sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/explanation-template.png" alt="Frontend showing a meningioma prediction at 55.93% with the standard template explanation and a low-confidence note" width="850">
+  <br><sub><i>The template fallback: same structure, no LLM. A 56% result gets the low-confidence note, which asks the student to compare both classes.</i></sub>
+</p>
+
+**The LLM is never trusted.** It only writes the summary, and the answer is shown only if it passes every check in `ExplanationValidator`:
+
+- it is the expected JSON (`{ "summary": "…" }`), under 400 characters, and names the predicted class;
+- every number in it is one of the real probabilities (or the class count) — no invented figures;
+- it never says `100%` or `0%`, since a classifier score is never certainty;
+- it uses no treatment, prognosis, diagnosis, or location wording (the model has no location data);
+- any confidence word it uses (`high` / `moderate` / `low`) matches the real level, computed in code (≥ 90% high, ≥ 60% moderate).
+
+The **confidence note** (a per-level study tip) and the **disclaimer** are always added by code, never by the model. Anything that goes wrong — LLM off, timeout, bad JSON, a failed check — falls back to the **fixed template**, which says the same things with no LLM at all. Only LLM answers are cached on the `AiResult` (text, source, model); template answers aren't, so a later LLM run can still fill them in.
+
+**Any OpenAI-compatible server works** — switching provider is a config change only. The LLM is **off by default**; see [Configuration](#llm-explanations-optional) to turn it on.
+
+---
+
 ## 🗃 Data Model
 
-Core entities (see `Documentation/Diagrams/` for full ERD):
+Core entities:
 
 ```
 ApplicationUser (Identity) ──< MriCase ──1 AiResult
@@ -433,9 +518,9 @@ ApplicationUser (Identity) ──< MriCase ──1 AiResult
 
 | Entity | Purpose |
 |---|---|
-| `ApplicationUser` | Identity user extended with domain fields (supervisor↔student assignment, block flag) |
+| `ApplicationUser` | Identity user extended with domain fields (supervisor↔student assignment, block flag, password-reset code + attempt limit) |
 | `MriCase` | An uploaded MRI + lifecycle status (`Uploaded → Predicted → ReportSubmitted → Reviewed`) |
-| `AiResult` | AI verdict: predicted label, probabilities JSON, Grad-CAM file — unique per case |
+| `AiResult` | AI verdict: predicted label, probabilities JSON, Grad-CAM file, cached LLM explanation — unique per case |
 | `Report` / `ReportAnswer` | Student's structured diagnostic submission |
 | `ReportQuestion` | Supervisor-authored questionnaire item (typed via `ReportQuestionType`, toggleable) |
 | `Feedback` | Supervisor's comments on a report, with seen/unseen tracking |
@@ -477,9 +562,15 @@ On first launch the app **migrates the database and seeds roles + demo users** b
 
 In development, interactive API docs are available at **`/scalar`** (Scalar UI over OpenAPI).
 
+### Run the tests
+
+```bash
+dotnet test
+```
+
 ### Solution layout
 
-Open `Brainova.slnx` in Visual Studio 2026 / Rider — three projects: `Brainova.PL` (startup), `Brainova.BLL`, `Brainova.DAL`.
+Open `Brainova.slnx` in Visual Studio 2026 / Rider — four projects: `Brainova.PL` (startup), `Brainova.BLL`, `Brainova.DAL`, and `Brainova.Tests`.
 
 ---
 
@@ -524,6 +615,8 @@ Nested keys use a double underscore as the separator:
 | `jwtOptions:DurationInMinutes` | `jwtOptions__DurationInMinutes` | Access-token lifetime in minutes (default 60) |
 | `Smtp:Host` / `Port` / `EnableSsl` | `Smtp__Host` / `Smtp__Port` / `Smtp__EnableSsl` | Mail transport. Gmail defaults ship in `appsettings.json` |
 | `Smtp:User` / `AppPassword` / `From` | `Smtp__User` / `Smtp__AppPassword` / `Smtp__From` | Credentials and sender for identity emails. **Required** for email confirmation and password reset |
+| `Llm:Enabled` / `BaseUrl` / `Model` | `Llm__Enabled` / `Llm__BaseUrl` / `Llm__Model` | Optional LLM explanations — see below. Off by default |
+| `Llm:ApiKey` | `Llm__ApiKey` | Hosted LLM providers only (Groq, Gemini). Never in a tracked file |
 | *(hosting)* | `PORT` | Listen port for PaaS platforms (defaults to 8080) |
 
 Set these in **Azure App Service → Configuration → Application settings**, or the equivalent
@@ -531,6 +624,31 @@ environment panel on your host.
 
 > A [gitleaks](https://github.com/gitleaks/gitleaks) GitHub Action scans every push and pull
 > request, so a secret committed by mistake fails the build.
+
+### LLM explanations (optional)
+
+Off by default — every explanation is then the fixed template, and nothing else is needed. To turn it on, point the `Llm` section at any OpenAI-compatible server (`BaseUrl` up to and including `/v1`). A bad config (`Enabled` with no URL or model) **fails at startup**.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `Enabled` | `false` | Off = template answers only |
+| `BaseUrl` / `Model` | — | Required when enabled |
+| `ApiKey` | — | Hosted providers only; user-secrets or env var |
+| `Temperature` / `MaxTokens` | `0.2` / `200` | |
+| `TimeoutSeconds` | `20` | Slower than this → template answer (max 120) |
+| `JsonMode` | `JsonSchema` | `JsonSchema`, `JsonObject` or `None`, depending on what the server supports |
+| `ReasoningEffort` | — | Ollama + Qwen3: `none` turns "thinking" off so it doesn't eat the token cap |
+| `DisableThinking` | `false` | vLLM + Qwen3: sends `enable_thinking=false` |
+
+`appsettings.Development.json` is preset for local **Ollama + Qwen3 4B**, so locally it only needs switching on:
+
+```bash
+ollama pull qwen3:4b
+cd Brainova.PL
+dotnet user-secrets set "Llm:Enabled" "true"
+```
+
+For **vLLM**: `BaseUrl` `http://localhost:8000/v1`, `Model` `Qwen/Qwen3-4B-AWQ`, `ReasoningEffort` empty, `DisableThinking` `true`.
 
 ### Logging
 
@@ -550,19 +668,41 @@ Raise or lower any level without a redeploy by adding an app setting, e.g.
 
 ---
 
+## ✅ Testing & CI/CD
+
+**Tests** — `Brainova.Tests` holds 270+ unit tests (xUnit, Moq, MockQueryable, FluentAssertions) covering every service, the LLM client, and the exception middleware. Run them with `dotnet test`.
+
+**GitHub Actions** (`.github/workflows/`, with a walkthrough in its `README.md`):
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `ci.yml` | every push to `develop`/`main`, every PR | `dotnet restore → build → test` |
+| `secret-scan.yml` | every push and PR | [gitleaks](https://github.com/gitleaks/gitleaks) — fails the build if a secret is committed |
+| `cd.yml` | every merge to \main` (docs-only skipped), or by hand` | build, test, publish for `win-x86`, take the app offline, deploy to Azure App Service, bring it back |
+
+`main` is protected: it only takes pull requests whose checks pass.
+
+<p align="center">
+  <img src="docs/images/github-actions.png" alt="GitHub Actions run list with passing ci, secret-scan and deploy runs" width="850">
+  <br><sub><i>Every push runs <code>ci</code> and <code>secret-scan</code>; <code>deploy</code> is started by hand on <code>main</code>.</i></sub>
+</p>
+
+---
+
 ## ☁️ Deployment Notes
 
-The API is deployed on **Azure App Service** (primary) with a **MonsterASP** mirror, and is proxy-aware by design:
+The API is deployed on **Azure App Service** (primary, via the `cd.yml` workflow) with a **MonsterASP** mirror, and is proxy-aware by design:
 
 - **Forwarded headers first** — `X-Forwarded-Proto/For/Host` are honored before anything else in the pipeline, so the app knows it's behind HTTPS even though the platform proxy forwards plain HTTP.
 - **No in-app HTTPS redirection** — TLS is terminated at the platform proxy; redirecting inside the app breaks `SameSite=None` cookies on iOS Safari.
 - **Dynamic port binding** — respects the `PORT` env var (Render/Azure/Docker convention) outside development.
 - **CORS with credentials** — configured to allow the SPA origin while permitting cookies and SignalR WebSockets (`AllowCredentials` + origin callback).
+- **Zero locked-file deploys** — the deploy drops an `app_offline.htm` first so IIS releases the app's DLLs, then removes it once the new build is in place. It publishes for `win-x86` only, to fit the Free plan's temp disk.
 - **Health checks** — two anonymous endpoints that return `Healthy` (200) or `Unhealthy` (503) and nothing else:
 
   | Endpoint | Checks | Use it for |
   |---|---|---|
-  | `GET /health/live` | nothing — the process is up | Azure App Service → **Health check** path |
+  | `GET /health/live` | nothing — the process is up | Azure App Service → **Health check** path (Basic tier or higher) |
   | `GET /health/ready` | also connects to SQL Server | post-deploy smoke test; "is the whole API usable?" |
 
   Successful health probes are not written to the request log, so a probe every minute doesn't bury real traffic.

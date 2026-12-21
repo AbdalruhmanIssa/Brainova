@@ -678,7 +678,7 @@ Raise or lower any level without a redeploy by adding an app setting, e.g.
 |---|---|---|
 | `ci.yml` | every push to `develop`/`main`, every PR | `dotnet restore → build → test` |
 | `secret-scan.yml` | every push and PR | [gitleaks](https://github.com/gitleaks/gitleaks) — fails the build if a secret is committed |
-| `cd.yml` | every merge to \main` (docs-only skipped), or by hand` | build, test, publish for `win-x86`, take the app offline, deploy to Azure App Service, bring it back |
+| `cd.yml` | every merge to `main` (docs-only skipped), or by hand | build, test, publish for `win-x86`, take the app offline, deploy to Azure App Service, bring it back |
 
 `main` is protected: it only takes pull requests whose checks pass.
 
